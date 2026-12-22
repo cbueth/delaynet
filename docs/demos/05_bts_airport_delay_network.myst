@@ -1,0 +1,204 @@
+---
+file_format: mystnb
+kernelspec:
+  name: python3
+---
+
+(demo_bts_mini)=
+
+# Hourly airport delays and functional networks from BTS on-time data
+
+---
+
+This compact demo reconstructs directed functional delay networks for six major US airports from a small bundled subset of the public Bureau of Transportation Statistics (BTS) Reporting Carrier On-Time Performance data. We inspect hourly delay series, apply {ref}`z_score` detrending with a daily period, reconstruct networks with Granger causality ({ref}`granger_causality`) and continuous ordinal patterns ({ref}`continuous_ordinal_patterns`), prune the links with false discovery rate control, and compare several topological metrics.
+
+The bundled file {download}`bts_hourly_airport_delay_2024-01.csv` contains mean departure delay in minutes for ATL, CLT, DEN, DFW, LAX, and ORD by scheduled local departure hour. It was derived from the January 2024 BTS archive `On_Time_Reporting_Carrier_On_Time_Performance_1987_present_2024_1.zip` from the [TranStats On-Time database](https://www.transtats.bts.gov/). For each operated domestic flight with a reported `DepDelay`, we averaged delays by origin airport and scheduled local departure hour, then converted local hours to UTC with fixed January offsets of UTC-5 to UTC-8. The resulting grid covers 2024-01-01 08:00 UTC to 2024-02-01 04:00 UTC. Hours without a reported departure delay in an airport-hour bin are filled with `0.0` to keep a regular hourly grid, which is a simplification discussed in the caveats below.
+
+**Provenance, citation, and terms.** The source data are U.S. federal government data published by BTS and are generally treated as public domain U.S. Government works, with no copyright restrictions. DOT requests proper citation of the source. Please cite {cite:t}`btsReportingCarrierOnTime2024`. The extraction to the small CSV file bundled here is provided for this demo and inherits the source data terms. Background on functional delay networks, hourly aggregation, detrending, and interpretation is given in {cite:t}`buthFunctionalConnectivityNetworks2026`, {cite:t}`pastorinoLocalNetworkWideTimeScales2023`, and {cite:t}`olivaresEvaluatingMethodsDetrending2025`.
+
+```{code-cell}
+import delaynet as dn
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+```
+
+## 1. Hourly airport delay series
+
+We load the bundled CSV with UTC timestamps and inspect the six airport series. The table is already in wide format with one column per airport.
+
+```{code-cell}
+delay_df = pd.read_csv(
+    "bts_hourly_airport_delay_2024-01.csv",
+    index_col="utc_hour",
+    parse_dates=True,
+)
+airports = list(delay_df.columns)
+print(f"Hourly bins: {delay_df.shape[0]}, airports: {airports}")
+delay_df.head()
+```
+
+The raw series show strong daily peaks and quiet overnight hours. The first seven days are enough to see the diurnal rhythm and the shared high-delay episodes.
+
+```{code-cell}
+:tags: [hide-input]
+fig, ax = plt.subplots(figsize=(10, 4), dpi=300)
+window = delay_df.iloc[: 7 * 24]
+for airport in airports:
+    ax.plot(window.index, window[airport], label=airport, linewidth=0.9)
+ax.set_title("Hourly mean departure delay for the first 7 days")
+ax.set_xlabel("Scheduled departure hour (UTC)")
+ax.set_ylabel("Mean departure delay (minutes)")
+ax.legend(ncol=3, frameon=False)
+ax.grid(alpha=0.3)
+fig.autofmt_xdate()
+plt.tight_layout()
+plt.show()
+```
+
+## 2. Detrending and lagged network reconstruction
+
+Because raw delays are strongly non-stationary and repeat daily, we detrend each airport series with a Z-score using a 24-hour periodicity. This centres each hour of the day and reduces diurnal patterns that could otherwise create spurious links. The detrended matrix is transposed to shape `(hours, airports)` for `reconstruct_network`, which expects time along rows and nodes along columns.
+
+```{code-cell}
+delay_matrix = delay_df.to_numpy().T
+detrended = dn.detrend(
+    delay_matrix,
+    method="z-score",
+    periodicity=24,
+    axis=1,
+).T
+detrended.shape
+```
+
+We reconstruct both networks with lags of 1 to 3 hours. The COP method also draws random ordinal patterns, so we seed NumPy before calling it. To keep the docs build fast, we use only five random patterns and a pattern size of five. Increase `num_rnd_patterns` for research analyses.
+
+```{code-cell}
+:tags: [hide-output]
+weights_gc, lags_gc = dn.reconstruct_network(
+    detrended,
+    connectivity_measure="gc",
+    lag_steps=3,
+)
+
+np.random.seed(20240101)
+weights_cop, lags_cop = dn.reconstruct_network(
+    detrended,
+    connectivity_measure="cop",
+    lag_steps=3,
+    p_size=5,
+    num_rnd_patterns=5,
+)
+```
+
+Lower p-values indicate stronger predictive connections. In the matrices below, colour shows `-log10(p-value)` and the number in each cell is the optimal lag in hours. The lower row shows the statistically pruned networks.
+
+```{code-cell}
+:tags: [hide-input]
+fig, axes = plt.subplots(2, 2, figsize=(10, 8), dpi=200)
+network_data = [
+    ("GC", "Granger causality", weights_gc, lags_gc),
+    ("COP", "Continuous ordinal patterns", weights_cop, lags_cop),
+]
+
+for col, (key, title, weights, lags) in enumerate(network_data):
+    ax = axes[0, col]
+    score = -np.log10(np.clip(weights, 1e-300, 1.0))
+    im = ax.imshow(score, cmap="viridis")
+    ax.set_title(f"{title}: -log10(p-value) and optimal lag")
+    ax.set_xlabel("Target airport")
+    ax.set_ylabel("Source airport")
+    ticks = np.arange(len(airports))
+    ax.set_xticks(ticks)
+    ax.set_xticklabels(airports, rotation=90)
+    ax.set_yticks(ticks)
+    ax.set_yticklabels(airports)
+    for i in range(score.shape[0]):
+        for j in range(score.shape[1]):
+            colour = "white" if score[i, j] > score.max() / 2 else "black"
+            ax.text(
+                j,
+                i,
+                str(int(lags[i, j])),
+                ha="center",
+                va="center",
+                color=colour,
+                fontsize=8,
+            )
+    plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+
+    ax = axes[1, col]
+    mask = dn.network_analysis.statistical_pruning(
+        weights, alpha=0.01, correction="fdr_bh"
+    )
+    np.fill_diagonal(mask, False)
+    ax.imshow(mask, cmap="gray_r", vmin=0, vmax=1)
+    ax.set_title(f"{title}: pruned with FDR alpha=0.01")
+    ax.set_xlabel("Target airport")
+    ax.set_ylabel("Source airport")
+    ax.set_xticks(ticks)
+    ax.set_xticklabels(airports, rotation=90)
+    ax.set_yticks(ticks)
+    ax.set_yticklabels(airports)
+
+plt.tight_layout()
+plt.show()
+```
+
+## 3. Pruning and network metrics
+
+For both measures we keep links with Benjamini-Hochberg false discovery rate control at `alpha = 0.01`, then convert the boolean mask to a binary adjacency matrix and compare standard network metrics. Reciprocity is reported because both networks are directed. Rows are sources and columns are targets.
+
+```{code-cell}
+masks = {}
+metric_rows = []
+for key, weights in [("GC", weights_gc), ("COP", weights_cop)]:
+    mask = dn.network_analysis.statistical_pruning(
+        weights, alpha=0.01, correction="fdr_bh"
+    )
+    np.fill_diagonal(mask, False)
+    masks[key] = mask
+    adjacency = mask.astype(int)
+    metric_rows.append(
+        {
+            "measure": key,
+            "links": int(adjacency.sum()),
+            "link_density": dn.network_analysis.link_density(adjacency),
+            "reciprocity": dn.network_analysis.reciprocity(adjacency),
+            "transitivity": dn.network_analysis.transitivity(adjacency),
+            "global_efficiency": dn.network_analysis.global_efficiency(adjacency),
+        }
+    )
+
+metrics_df = pd.DataFrame(metric_rows).set_index("measure").round(3)
+metrics_df
+```
+
+Node-level centralities complement the global metrics by showing which airports act as bridges or as well-connected hubs in each reconstruction. We report normalised betweenness and eigenvector centrality for both pruned networks.
+
+```{code-cell}
+centrality_data = {}
+for key, mask in masks.items():
+    adjacency = mask.astype(int)
+    centrality_data[(key, "betweenness")] = (
+        dn.network_analysis.betweenness_centrality(adjacency)
+    )
+    centrality_data[(key, "eigenvector")] = (
+        dn.network_analysis.eigenvector_centrality(adjacency)
+    )
+
+centrality_df = pd.DataFrame(centrality_data, index=airports).round(3)
+centrality_df
+```
+
+The two networks are dense and similar in their broad structure, with COP retaining slightly more links and higher reciprocity, transitivity, and global efficiency. This matches the behaviour reported for large US airports, where major hubs spread delays widely and different connectivity measures recover partly overlapping, partly complementary patterns {cite:p}`buthFunctionalConnectivityNetworks2026`.
+
+## 4. Caveats and interpretation
+
+- These links are statistical dependencies between hourly delay series, not proof of direct physical delay propagation. Granger causality measures predictive causality and COP tests pattern-based dependence. Confounding shocks such as weather, air traffic control restrictions, and airline scheduling can affect several airports at once.
+- Dense networks are expected when restricting the analysis to the largest hubs, which are strongly interconnected. Link counts and centralities depend on the chosen measure, lag range, significance level, and multiple-testing correction.
+- Many optimal lags are one hour, which can be shorter than a flight between the two airports. Such links may reflect shared system disruptions, information sharing between airlines, or residual non-stationarity rather than aircraft delay propagation {cite:p}`buthFunctionalConnectivityNetworks2026,pastorinoLocalNetworkWideTimeScales2023`.
+- The hourly bins are derived from an aggregated subset of reporting-carrier departures with a single month of data. Hours without a reported departure delay are filled with zero, whereas nighttime inactivity is better viewed as missing information in the BTS source rather than a true zero delay {cite:p}`pastorinoLocalNetworkWideTimeScales2023,zaninAssessingGrangerCausality2021`. The zero filling and the short record can bias both the p-values and the reconstructed topology.
+- Detrending choices matter. A Z-score with a 24-hour period removes daily cycles, but other periodicity, interpolation, or detrending strategies can change the inferred links {cite:p}`olivaresEvaluatingMethodsDetrending2025`. COP results also depend on the number and size of random patterns and on the random seed.
+
+This demo is a compact, reproducible illustration of the workflow on real public air-transport data. For more background and alternatives, see {ref}`detrending_sec`, {ref}`connectivity_sec`, and {ref}`network_reconstruction`.

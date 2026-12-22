@@ -1,0 +1,253 @@
+---
+file_format: mystnb
+kernelspec:
+  name: python3
+---
+
+(demo_rolling_window)=
+
+# Rolling-window topology after a regime change
+
+---
+
+This demo uses an offline synthetic generator to show how network topology can evolve
+over time. A stable linear process keeps the same noise level and coupling strength
+throughout, but its coupling matrix changes once at a known step. Sliding a window over
+the series, reconstructing a lagged Granger causality (GC) network
+{cite:p}`grangerInvestigatingCausalRelations1969`, and pruning it with false discovery
+rate (FDR) control produces a sequence of time-resolved topology metrics.
+
+```{code-cell}
+import numpy as np
+import matplotlib.pyplot as plt
+import delaynet as dn
+```
+
+## 1. Stable generator with a controlled regime change
+
+We simulate a six-node vector autoregressive process of order one. In the first regime
+the coupling is a directed cycle. After the change step the coupling becomes two
+densely connected reciprocal modules, each with three nodes, joined by a reciprocal
+bridge. Both matrices have spectral radius below one, so the generator is stationary in
+both regimes and no detrending is needed. The only change is the interaction topology.
+
+```{code-cell}
+N_NODES = 6
+N_STEPS = 1500
+CHANGE_STEP = 750
+BURN_IN = 200
+COUPLING_STRENGTH = 0.30
+SEED = 1234
+
+
+def coupling_matrix(regime):
+    coupling = np.zeros((N_NODES, N_NODES))
+    if regime == "cycle":
+        for source in range(N_NODES):
+            coupling[source, (source + 1) % N_NODES] = COUPLING_STRENGTH
+    else:
+        for group in ((0, 1, 2), (3, 4, 5)):
+            for source in group:
+                for target in group:
+                    if source != target:
+                        coupling[source, target] = COUPLING_STRENGTH
+        coupling[2, 3] = COUPLING_STRENGTH
+        coupling[3, 2] = COUPLING_STRENGTH
+    return coupling
+
+
+def simulate(coupling_before, coupling_after):
+    rng = np.random.default_rng(SEED)
+    total_steps = BURN_IN + N_STEPS
+    noise = rng.standard_normal((total_steps, N_NODES))
+    series = np.zeros((total_steps, N_NODES))
+    for step in range(1, total_steps):
+        coupling = (
+            coupling_before
+            if step - BURN_IN < CHANGE_STEP
+            else coupling_after
+        )
+        series[step] = coupling.T @ series[step - 1] + noise[step]
+    return series[BURN_IN:]
+
+
+coupling_before = coupling_matrix("cycle")
+coupling_after = coupling_matrix("modules")
+time_series = simulate(coupling_before, coupling_after)
+
+print(f"Time series shape: {time_series.shape}")
+print(
+    "Spectral radius before and after:",
+    f"{np.max(np.abs(np.linalg.eigvals(coupling_before))):.3f}",
+    f"{np.max(np.abs(np.linalg.eigvals(coupling_after))):.3f}",
+)
+```
+
+```{code-cell}
+:tags: [hide-input]
+fig, axes = plt.subplots(1, 2, figsize=(7, 3), sharey=True)
+for ax, matrix, title in zip(
+    axes,
+    (coupling_before, coupling_after),
+    ("Before change: directed cycle", "After change: reciprocal modules"),
+):
+    ax.imshow((matrix > 0).astype(int), cmap="Greys", vmin=0, vmax=1)
+    ax.set_title(title, fontsize=10)
+    ax.set_xlabel("Target node")
+    ax.set_xticks(range(N_NODES))
+    ax.set_yticks(range(N_NODES))
+axes[0].set_ylabel("Source node")
+plt.tight_layout()
+plt.show()
+```
+
+## 2. Rolling-window reconstruction and network metrics
+
+We slide a window of 360 steps with a stride of 40 steps. In each window we reconstruct
+the pairwise GC network using `lag_steps=1`, matching the order of the generator, and
+keep only connections that pass Benjamini-Hochberg FDR control at
+$\alpha = 0.01$. The pruned adjacency matrix is then summarised with four topology
+metrics from {mod}`delaynet.network_analysis`: link density, reciprocity, transitivity,
+and global efficiency {cite:p}`latoraEfficientBehaviorSmallWorld2001`.
+
+```{code-cell}
+:tags: [hide-output]
+WINDOW = 360
+STEP = 40
+ALPHA = 0.01
+
+starts = np.arange(0, N_STEPS - WINDOW + 1, STEP)
+centers = starts + WINDOW / 2
+supports = []
+
+metrics = {
+    "link density": [],
+    "reciprocity": [],
+    "transitivity": [],
+    "global efficiency": [],
+}
+
+for start in starts:
+    window_data = time_series[start : start + WINDOW]
+    p_values, _ = dn.reconstruct_network(
+        window_data,
+        connectivity_measure="gc",
+        lag_steps=1,
+    )
+    significant = dn.network_analysis.statistical_pruning(
+        p_values,
+        alpha=ALPHA,
+        correction="fdr_bh",
+    )
+    np.fill_diagonal(significant, False)
+    adjacency = significant.astype(int)
+    supports.append(significant)
+
+    metrics["link density"].append(
+        dn.network_analysis.link_density(adjacency)
+    )
+    if adjacency.sum() == 0:
+        reciprocity = 0.0
+    elif np.array_equal(adjacency, adjacency.T):
+        reciprocity = 1.0
+    else:
+        reciprocity = dn.network_analysis.reciprocity(adjacency)
+    metrics["reciprocity"].append(reciprocity)
+    metrics["transitivity"].append(
+        dn.network_analysis.transitivity(adjacency)
+    )
+    metrics["global efficiency"].append(
+        dn.network_analysis.global_efficiency(adjacency)
+    )
+
+for name in metrics:
+    metrics[name] = np.array(metrics[name])
+```
+
+```{code-cell}
+pre = centers < CHANGE_STEP - WINDOW / 2
+post = centers > CHANGE_STEP + WINDOW / 2
+print("Mean metric values on stable plateaus:")
+for name, values in metrics.items():
+    print(
+        f"  {name:>18}: before={values[pre].mean():.3f}, "
+        f"after={values[post].mean():.3f}"
+    )
+```
+
+```{code-cell}
+:tags: [hide-input]
+before_idx = int(np.argmin(np.abs(centers - 300)))
+after_idx = int(np.argmin(np.abs(centers - 1200)))
+fig, axes = plt.subplots(1, 2, figsize=(7, 3), sharey=True)
+for ax, support, center in zip(
+    axes,
+    (supports[before_idx], supports[after_idx]),
+    (centers[before_idx], centers[after_idx]),
+):
+    ax.imshow(support.astype(int), cmap="Greys", vmin=0, vmax=1)
+    ax.set_title(f"Reconstructed, window centre {center:.0f}", fontsize=10)
+    ax.set_xlabel("Target node")
+    ax.set_xticks(range(N_NODES))
+    ax.set_yticks(range(N_NODES))
+axes[0].set_ylabel("Source node")
+plt.tight_layout()
+plt.show()
+```
+
+```{code-cell}
+:tags: [hide-input]
+fig, ax = plt.subplots(figsize=(8, 4), dpi=200)
+for name, values in metrics.items():
+    ax.plot(centers, values, marker="o", markersize=3, label=name)
+ax.axvline(
+    CHANGE_STEP,
+    color="black",
+    linestyle="--",
+    linewidth=1,
+    label="Regime change",
+)
+ax.axvspan(
+    CHANGE_STEP - WINDOW / 2,
+    CHANGE_STEP + WINDOW / 2,
+    color="grey",
+    alpha=0.15,
+    label="Window mixing zone",
+)
+ax.set_title("Rolling-window topology metrics (GC with BH-FDR)")
+ax.set_xlabel("Window centre (time step)")
+ax.set_ylabel("Metric value")
+ax.set_ylim(-0.05, 1.05)
+ax.grid(alpha=0.25)
+ax.legend(loc="center left", bbox_to_anchor=(1.02, 0.5))
+plt.tight_layout()
+plt.show()
+```
+
+Away from the change, the reconstructed networks settle on the two ground-truth
+supports: the directed cycle has low density, no reciprocal links, no closed triangles,
+and moderate efficiency, while the reciprocal modules have higher density, complete
+reciprocity, non-zero transitivity, and higher global efficiency. Inside the shaded
+mixing zone the window contains samples from both regimes, so the metrics transition
+smoothly rather than jumping at a single window.
+
+## 3. Reading the result and caveats
+
+- **Window length trades resolution for stability.** Short windows give finer temporal
+  resolution but noisier p-values and more frequent false discoveries. Longer windows
+  smooth over short-lived changes. The shaded zone is a property of the window, not a
+  delayed physical response.
+- **FDR controls the expected proportion of false discoveries, not every error.** The
+  procedure is applied separately in each window. Overlapping windows are strongly
+  dependent, and repeated testing can still produce occasional false links or miss weak
+  links, especially near the change.
+- **Granger causality is model and window dependent.** Here the lag order matches the
+  generator and the noise is independent. Real data can have nonstationarity, trends,
+  measurement noise, missing values, and higher-order or non-linear couplings. Detrend
+  first and validate lag choices for real time series, as discussed in
+  {ref}`network_reconstruction` and {ref}`connectivity_sec`.
+- **Topology metrics are descriptive.** Link density, reciprocity, transitivity, and
+  global efficiency summarise different aspects of the pruned network, and their values
+  should be interpreted relative to the reconstruction settings rather than as direct
+  physical quantities {cite:p}`zaninStudyingTopologyTransportation2018`. See
+  {ref}`network_analysis` for definitions and alternatives.

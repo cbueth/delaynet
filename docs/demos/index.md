@@ -41,9 +41,9 @@ Simple controlled-lag experiment (ts2 = a · ts1(t-τ) + noise). Compare LC/RC/G
 :::{grid-item-card} {material-regular}`timeline;2em` Rolling-window topology
 :link: demo_rolling_window
 :link-type: ref
-Evolving metrics on a stable generator with a regime change; GC reconstruction + FDR.
+Evolving metrics on a stable generator with a regime change. GC reconstruction with FDR.
 +++
-*Under Preparation*
+{ref}`See demo »<demo_rolling_window>`
 :::
 
 :::{grid-item-card} {material-regular}`flight;2em` BTS air-transport demo
@@ -63,4 +63,5 @@ Small public dataset example: hourly airport delays → GC/COP networks + metric
    01_sbb_functional_network_top50
    02_network_reconstruction_and_metrics
    climate_teleconnection_network
+   03_rolling_window_topology
 ```

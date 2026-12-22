@@ -22,6 +22,14 @@ Best-lag selection and p-value landscapes on SynthATDelays random connectivity (
 {ref}`See demo »<demo_network_reconstruction>`
 :::
 
+:::{grid-item-card} {material-regular}`public;2em` Climate teleconnection network
+:link: demo_climate_teleconnection_network
+:link-type: ref
+Lagged Granger-causality network on monthly Niño3.4, DMI and East African rainfall, with a circular-shift null.
++++
+{ref}`See demo »<demo_climate_teleconnection_network>`
+:::
+
 :::{grid-item-card} {material-regular}`science;2em` Ground-truth synthetic coupling
 :link: 04_synthetic_ground_truth
 :link-type: ref
@@ -54,4 +62,5 @@ Small public dataset example: hourly airport delays → GC/COP networks + metric
 
    01_sbb_functional_network_top50
    02_network_reconstruction_and_metrics
+   climate_teleconnection_network
 ```

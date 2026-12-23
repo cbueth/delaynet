@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.3.4](https://github.com/cbueth/delaynet/compare/v0.3.3...v0.3.4) (2026-12-23)
+
+
+### Bug Fixes
+
+* **benchmarks:** skip benchmark tests without pytest-codspeed ([a127b18](https://github.com/cbueth/delaynet/commit/a127b18ac85f8b6c62be3f7fca129e8b6cd9679a))
+* **ci:** add pypi-publish environment to match trusted publisher ([da07a73](https://github.com/cbueth/delaynet/commit/da07a7390c4a4931e424b1820e07810cb1fa7210))
+* **ci:** allow manual publish and trigger publish.yml from release-please ([3b34d2c](https://github.com/cbueth/delaynet/commit/3b34d2c9f7f4c8c85176b0fb21356f0d9949da43))
+* **ci:** use valid release/v1 ref for pypi publish action ([d706509](https://github.com/cbueth/delaynet/commit/d706509bed78fb1177484bdc81af9c25bec12b1d))
+* **connectivities:** honour lag in mutual information connectivity ([#69](https://github.com/cbueth/delaynet/issues/69)) ([682b7e5](https://github.com/cbueth/delaynet/commit/682b7e549abbbc4ee2a7041590238ef8c5c9eb8d))
+
+
+### Documentation
+
+* add accepted publication citation and badge for delaynet paper ([9d0d63b](https://github.com/cbueth/delaynet/commit/9d0d63b9cb6e2b779a5e2f89f2e72f2168b24e84))
+* add Use of AI section to contributing guidelines ([a622500](https://github.com/cbueth/delaynet/commit/a6225001963ee38177b2e148a3c980cf385b7cfa))
+* **demos:** add BTS airport delay demo ([#68](https://github.com/cbueth/delaynet/issues/68)) ([c341968](https://github.com/cbueth/delaynet/commit/c3419683e2ff74be149e97d814fcbe9de7f68f7c))
+* **demos:** add climate teleconnection network demo ([#66](https://github.com/cbueth/delaynet/issues/66)) ([ac25714](https://github.com/cbueth/delaynet/commit/ac2571417fc60c9f9837c1c873cbf9e0bfd78cde))
+* **demos:** add ground-truth synthetic coupling demo ([#70](https://github.com/cbueth/delaynet/issues/70)) ([d64e3e7](https://github.com/cbueth/delaynet/commit/d64e3e7d9eabddf38f0f20152563f0fdaec87a41))
+* **demos:** add rolling-window topology demo ([c44d5a7](https://github.com/cbueth/delaynet/commit/c44d5a7c69169215ece319b25ad87defc7c22bf5))
+* remove leftovers from development times ([aa99fe7](https://github.com/cbueth/delaynet/commit/aa99fe79fe224496c1070be30e7784b14fcbcb97))
+
 ## [0.3.3](https://github.com/cbueth/delaynet/compare/v0.3.2...v0.3.3) (2026-08-12)
 
 - 🚀 **2-4 times faster network reconstruction!**

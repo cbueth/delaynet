@@ -49,9 +49,9 @@ Evolving metrics on a stable generator with a regime change. GC reconstruction w
 :::{grid-item-card} {material-regular}`flight;2em` BTS air-transport demo
 :link: demo_bts_mini
 :link-type: ref
-Small public dataset example: hourly airport delays → GC/COP networks + metrics.
+Small public dataset example: hourly airport delays to GC/COP networks, pruning, metrics, and caveats.
 +++
-*Under Preparation*
+{ref}`See demo »<demo_bts_mini>`
 :::
 ::::
 
@@ -64,4 +64,5 @@ Small public dataset example: hourly airport delays → GC/COP networks + metric
    02_network_reconstruction_and_metrics
    climate_teleconnection_network
    03_rolling_window_topology
+   05_bts_airport_delay_network
 ```

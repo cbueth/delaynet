@@ -1,0 +1,248 @@
+---
+file_format: mystnb
+kernelspec:
+  name: python3
+---
+
+(demo_climate_teleconnection_network)=
+# Lagged Climate Network with Circular-Shift Calibration
+
+In this short demo, we reconstruct a small directed delay network for three
+coupled climate series: Niño3.4, the Indian Ocean Dipole Mode Index (DMI), and
+East African rainfall, using monthly anomalies from 1979-2025. It demonstrates
+deseasonalization and linear detrending before lagged connectivity analysis,
+`delaynet.reconstruct_network` with Granger causality (GC) across candidate
+lags, best-lag p-value landscapes, and a lightweight circular-shift null for
+selected directed edges.
+
+The bundled {download}`climate_monthly_demo.csv` is a derived subset built from
+NOAA PSL Niño3.4 and DMI indices (`nina34.data`, `dmi.data`) and GPCP Version
+2.3 monthly precipitation averaged over 5°S-5°N, 35-50°E. Data are provided by
+the NOAA/OAR/PSL, Boulder, Colorado, USA, from <https://psl.noaa.gov/>. GPCP
+data credit: copyright GPCP, Adler et al. (2003), *Journal of Hydrometeorology*
+4, 1147-1167. The CSV is included here for reproducibility only. Please cite
+the original datasets and observe the providers' terms of use. The demo runs
+fully offline from this bundled file and fixes its random seed.
+
+```{code-cell}
+import numpy as np
+import matplotlib.pyplot as plt
+import delaynet as dn
+from delaynet.connectivities.granger import gt_single_lag
+
+rng = np.random.default_rng(1612757)
+```
+
+## 1. Load and prepare the monthly series
+
+```{code-cell}
+data = np.genfromtxt("./climate_monthly_demo.csv", delimiter=",", names=True)
+years = data["year"].astype(int)
+months = data["month"].astype(int)
+raw = np.column_stack([data["nino34"], data["dmi"], data["ea_rain"]])
+names = ["Niño3.4", "DMI", "EA rain"]
+print(f"{len(raw)} monthly samples: {years.min()}-{years.max()}")
+```
+
+Remove the calendar-month mean and a linear trend from each series. This keeps
+the anomaly dynamics while avoiding a seasonal cycle or trend being mistaken for
+a lagged connection.
+
+```{code-cell}
+t = np.arange(len(raw), dtype=float)
+month_dummies = np.column_stack([(months == m).astype(float) for m in range(2, 13)])
+
+X = []
+for j in range(raw.shape[1]):
+    design = np.column_stack([np.ones(len(raw)), t, month_dummies])
+    beta = np.linalg.lstsq(design, raw[:, j], rcond=None)[0]
+    resid = raw[:, j] - design @ beta
+    X.append((resid - resid.mean()) / resid.std(ddof=1))
+X = np.column_stack(X)
+```
+
+## 2. Reconstruct the lagged network
+
+Use GC with lags 1-6 months. For each ordered pair,
+`dn.reconstruct_network` returns the best lag and its $p$-value.
+
+```{code-cell}
+lags = list(range(1, 7))
+p_gc, lag_gc = dn.reconstruct_network(X, "gc", lag_steps=lags, workers=1)
+strength = -np.log10(np.clip(p_gc, 1e-300, 1.0))
+np.fill_diagonal(strength, np.nan)
+```
+
+Display the best-lag directed network as a compact heatmap, with the selected
+lag written in each cell. Rows are source series, columns are target series, and
+colour encodes -log10 of the minimum GC p-value across the candidate lags.
+
+```{code-cell}
+:tags: [hide-input]
+fig, ax = plt.subplots(figsize=(5.4, 4.3), dpi=150)
+im = ax.imshow(strength, cmap="viridis")
+ax.set_xticks(range(len(names)))
+ax.set_yticks(range(len(names)))
+ax.set_xticklabels(names)
+ax.set_yticklabels(names)
+ax.set_xlabel("target")
+ax.set_ylabel("source")
+for i in range(len(names)):
+    for j in range(len(names)):
+        if i != j:
+            ax.text(j, i, f"lag {int(lag_gc[i, j])}", ha="center", va="center",
+                    color="white" if strength[i, j] > 3 else "black", fontsize=9)
+fig.colorbar(im, ax=ax, label="-log10(best-lag GC p-value)")
+ax.set_title("Delaynet GC network (monthly, 1979-2025)")
+plt.show()
+```
+
+## 3. Best-lag p-value landscapes
+
+The network matrix keeps only each pair's minimum p-value. To see how those lags
+are selected, we evaluate the GC p-value at every candidate lag for the three
+directed pairs used below.
+
+```{code-cell}
+pairs = [
+    ("DMI", "EA rain", 1, 2),
+    ("Niño3.4", "EA rain", 0, 2),
+    ("DMI", "Niño3.4", 1, 0),
+]
+
+
+def gc_landscape(source, target, candidate_lags):
+    return np.array([
+        gt_single_lag(source, target, lag) for lag in candidate_lags
+    ])
+
+
+landscapes = {
+    (source_name, target_name): gc_landscape(X[:, si], X[:, ti], lags)
+    for source_name, target_name, si, ti in pairs
+}
+
+print(f"{'source':10s} {'target':10s} {'best lag':>8s} {'p-value':>12s}")
+for (source_name, target_name), pvals in landscapes.items():
+    best_idx = int(np.argmin(pvals))
+    print(
+        f"{source_name:10s} {target_name:10s} "
+        f"{lags[best_idx]:8d} {pvals[best_idx]:12.3g}"
+    )
+```
+
+```{code-cell}
+:tags: [hide-input]
+fig, ax = plt.subplots(figsize=(7.2, 4.0), dpi=150)
+for (source_name, target_name), pvals in landscapes.items():
+    score = -np.log10(np.clip(pvals, 1e-300, 1.0))
+    ax.plot(lags, score, marker="o", label=f"{source_name} -> {target_name}")
+    best_idx = int(np.argmax(score))
+    ax.scatter(
+        lags[best_idx],
+        score[best_idx],
+        s=95,
+        facecolors="none",
+        edgecolors="black",
+        linewidths=1.4,
+        zorder=5,
+    )
+ax.set_xticks(lags)
+ax.set_xlabel("Candidate lag (months)")
+ax.set_ylabel("-log10(GC p-value)")
+ax.set_title("GC p-value landscapes across candidate lags")
+ax.legend(fontsize=8)
+ax.grid(alpha=0.25)
+plt.tight_layout()
+plt.show()
+```
+
+Hollow circles mark the minimum p-value (maximum -log10 p-value) for each pair.
+These are the lags selected in the network matrix above.
+
+## 4. Circular-shift calibration and null distributions
+
+Analytical GC $p$-values assume independent errors and do not account for the
+strong autocorrelation of monthly climate indices. As a lightweight check,
+compare each observed edge statistic with a circular-shift null. Shifting the
+source series preserves its own autocorrelation while breaking cross-series
+alignment. We use the same minimum-p statistic over candidate lags for the
+observed and shifted series.
+
+```{code-cell}
+def best_gc_strength(source, target, candidate_lags):
+    pvals = gc_landscape(source, target, candidate_lags)
+    return -np.log10(max(float(np.min(pvals)), 1e-300))
+
+
+n_shift = 99
+rows = []
+nulls = {}
+for source_name, target_name, si, ti in pairs:
+    observed = best_gc_strength(X[:, si], X[:, ti], lags)
+    null = np.array([
+        best_gc_strength(
+            np.roll(X[:, si], int(rng.integers(1, len(X)))), X[:, ti], lags
+        )
+        for _ in range(n_shift)
+    ])
+    empirical_p = (np.sum(null >= observed) + 1) / (n_shift + 1)
+    rows.append((
+        source_name,
+        target_name,
+        observed,
+        float(np.quantile(null, 0.95)),
+        empirical_p,
+    ))
+    nulls[(source_name, target_name)] = null
+
+print(f"{'source':10s} {'target':10s} {'-log10p':>9s} {'null95':>9s} {'emp p':>8s}")
+for source_name, target_name, observed, q95, empirical_p in rows:
+    print(
+        f"{source_name:10s} {target_name:10s} "
+        f"{observed:9.2f} {q95:9.2f} {empirical_p:8.3f}"
+    )
+```
+
+```{code-cell}
+:tags: [hide-input]
+fig, axes = plt.subplots(1, len(rows), figsize=(11.0, 3.5), dpi=150)
+for ax, row in zip(axes, rows):
+    source_name, target_name, observed, q95, empirical_p = row
+    null = nulls[(source_name, target_name)]
+    ax.hist(
+        null,
+        bins=15,
+        color="#9BB7D4",
+        edgecolor="white",
+        label="circular-shift null",
+    )
+    ax.axvline(observed, color="#B22222", linewidth=2.2, label="observed")
+    ax.axvline(
+        q95,
+        color="black",
+        linestyle="--",
+        linewidth=1.2,
+        label="null 95th percentile",
+    )
+    ax.set_title(f"{source_name} -> {target_name}\nempirical p = {empirical_p:.3f}")
+    ax.set_xlabel("-log10(best-lag GC p-value)")
+    ax.grid(axis="y", alpha=0.2)
+axes[0].set_ylabel("Null count")
+axes[0].legend(fontsize=7, loc="upper right")
+fig.suptitle("Circular-shift null distributions for selected edges")
+fig.tight_layout(rect=(0, 0, 1, 0.95))
+plt.show()
+```
+
+## 5. Interpretation and caveats
+
+With this small monthly dataset, DMI -> rainfall is the strongest raw lagged
+edge, while Niño3.4 -> rainfall and DMI -> Niño3.4 are also non-negligible. In
+the circular-shift check, all three observed statistics exceed the upper tail
+of their null distributions, although the empirical p-values are limited by
+the number of shifts. The check is deliberately lightweight for a docs build.
+For publication-level inference, increase the number of shifts, account for
+multiple testing across pairs, and use a conditional causal-discovery method
+(for example PCMCI-style conditioning) to separate direct links from shared
+ENSO/IOD variability.

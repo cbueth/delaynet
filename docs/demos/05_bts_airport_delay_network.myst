@@ -18,6 +18,7 @@ The bundled file {download}`bts_hourly_airport_delay_2024-01.csv` contains mean 
 
 ```{code-cell}
 import delaynet as dn
+import networkx as nx
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -193,7 +194,115 @@ centrality_df
 
 The two networks are dense and similar in their broad structure, with COP retaining slightly more links and higher reciprocity, transitivity, and global efficiency. This matches the behaviour reported for large US airports, where major hubs spread delays widely and different connectivity measures recover partly overlapping, partly complementary patterns {cite:p}`buthFunctionalConnectivityNetworks2026`.
 
-## 4. Caveats and interpretation
+## 4. Directed airport network view
+
+The pruned matrices are easier to read as directed graphs. We place the six airports at approximate geographic positions, draw only the links retained after false discovery rate pruning, colour arrows by the optimal lag in hours, and scale arrow width by the strength of evidence measured as `-log10(p-value)`. Node sizes are proportional to the betweenness centrality from the table above.
+
+```{code-cell}
+:tags: [hide-input]
+from matplotlib.lines import Line2D
+
+positions = {
+    "ATL": (-84.43, 33.64),
+    "CLT": (-80.94, 35.21),
+    "DEN": (-104.67, 39.86),
+    "DFW": (-97.04, 32.90),
+    "LAX": (-118.41, 33.94),
+    "ORD": (-87.90, 41.98),
+}
+network_panels = [
+    ("GC", weights_gc, lags_gc, masks["GC"]),
+    ("COP", weights_cop, lags_cop, masks["COP"]),
+]
+lag_colours = {lag: plt.cm.tab10(lag - 1) for lag in range(1, 4)}
+all_strengths = [
+    -np.log10(np.clip(weights[mask], 1e-300, 1.0))
+    for _, weights, _, mask in network_panels
+]
+max_strength = max(float(np.max(values)) for values in all_strengths)
+
+fig, axes = plt.subplots(1, 2, figsize=(11, 3.8), dpi=200)
+for ax, (key, weights, lags, mask) in zip(axes, network_panels):
+    adjacency = mask.astype(int)
+    betweenness = dn.network_analysis.betweenness_centrality(adjacency)
+    graph = nx.DiGraph()
+    graph.add_nodes_from(airports)
+    edge_list = []
+    edge_colours = []
+    edge_widths = []
+    for i, source in enumerate(airports):
+        for j, target in enumerate(airports):
+            if mask[i, j]:
+                graph.add_edge(source, target)
+                edge_list.append((source, target))
+                edge_colours.append(lag_colours[int(lags[i, j])])
+                strength = -np.log10(np.clip(weights[i, j], 1e-300, 1.0))
+                edge_widths.append(0.7 + 1.8 * strength / max_strength)
+
+    nx.draw_networkx_edges(
+        graph,
+        pos=positions,
+        edgelist=edge_list,
+        edge_color=edge_colours,
+        width=edge_widths,
+        arrows=True,
+        arrowstyle="-|>",
+        arrowsize=12,
+        connectionstyle="arc3,rad=0.12",
+        alpha=0.85,
+        ax=ax,
+    )
+    nx.draw_networkx_nodes(
+        graph,
+        pos=positions,
+        nodelist=airports,
+        node_size=450 + 3500 * betweenness,
+        node_color="#cfe2f3",
+        edgecolors="black",
+        linewidths=0.8,
+        ax=ax,
+    )
+    nx.draw_networkx_labels(
+        graph,
+        pos=positions,
+        labels={airport: airport for airport in airports},
+        font_size=9,
+        font_weight="bold",
+        ax=ax,
+    )
+    ax.set_title(f"{key} pruned network")
+    ax.set_xlabel("Longitude (degrees)")
+    ax.set_ylabel("Latitude (degrees)")
+    ax.set_aspect(1.25)
+    ax.set_xlim(
+        min(x for x, _ in positions.values()) - 4,
+        max(x for x, _ in positions.values()) + 4,
+    )
+    ax.set_ylim(
+        min(y for _, y in positions.values()) - 2,
+        max(y for _, y in positions.values()) + 2,
+    )
+    ax.grid(alpha=0.2)
+
+handles = [
+    Line2D([0], [0], color=lag_colours[lag], lw=2, label=f"{lag} h")
+    for lag in range(1, 4)
+]
+fig.legend(
+    handles=handles,
+    title="Optimal lag",
+    loc="lower center",
+    ncol=3,
+    frameon=False,
+    fontsize=8,
+    title_fontsize=8,
+    bbox_to_anchor=(0.5, 0.01),
+)
+plt.tight_layout(rect=(0, 0.13, 1, 1))
+plt.show()
+```
+
+## 5. Caveats and interpretation
 
 - These links are statistical dependencies between hourly delay series, not proof of direct physical delay propagation. Granger causality measures predictive causality and COP tests pattern-based dependence. Confounding shocks such as weather, air traffic control restrictions, and airline scheduling can affect several airports at once.
 - Dense networks are expected when restricting the analysis to the largest hubs, which are strongly interconnected. Link counts and centralities depend on the chosen measure, lag range, significance level, and multiple-testing correction.

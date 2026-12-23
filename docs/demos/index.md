@@ -31,11 +31,11 @@ Lagged Granger-causality network on monthly Niño3.4, DMI and East African rainf
 :::
 
 :::{grid-item-card} {material-regular}`science;2em` Ground-truth synthetic coupling
-:link: 04_synthetic_ground_truth
+:link: demo_synthetic_ground_truth
 :link-type: ref
-Simple controlled-lag experiment (ts2 = a · ts1(t-τ) + noise). Compare LC/RC/GC/MI/TE/COP.
+Simple controlled-lag experiment (ts2 = a * ts1(t - tau) + noise). Compare LC/RC/GC/MI/TE/COP.
 +++
-*Under Preparation*
+{ref}`See demo »<demo_synthetic_ground_truth>`
 :::
 
 :::{grid-item-card} {material-regular}`timeline;2em` Rolling-window topology
@@ -64,5 +64,6 @@ Small public dataset example: hourly airport delays to GC/COP networks, pruning,
    02_network_reconstruction_and_metrics
    climate_teleconnection_network
    03_rolling_window_topology
+   04_synthetic_ground_truth
    05_bts_airport_delay_network
 ```

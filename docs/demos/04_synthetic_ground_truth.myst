@@ -1,0 +1,191 @@
+---
+file_format: mystnb
+kernelspec:
+  name: python3
+---
+
+(demo_synthetic_ground_truth)=
+
+# Ground-truth synthetic coupling
+
+This demo builds a minimal controlled-lag system with a known delay and checks
+whether the connectivity measures recover it.
+We generate two synthetic series as
+
+$$
+\text{ts}_2(t) = a \, \text{ts}_1(t - \tau) + \varepsilon(t),
+$$
+
+with a fixed random seed, then compare the best lags and $p$-value landscapes of
+linear correlation (LC), rank correlation (RC), Granger causality (GC),
+mutual information (MI), transfer entropy (TE), and continuous ordinal patterns (COP).
+
+```{code-cell}
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import pearsonr, spearmanr
+
+import delaynet as dn
+from delaynet.connectivities.granger import gt_single_lag
+from delaynet.connectivities.continuous_ordinal_patterns import random_patterns
+from infomeasure import estimator
+
+SEED = 2025
+rng = np.random.default_rng(SEED)
+```
+
+## 1. Generate a controlled-lag synthetic pair
+
+We use Gaussian white noise for `ts1`, copy a delayed and scaled version into
+`ts2`, and add independent Gaussian noise. The first $\tau$ samples of `ts2`
+contain only noise.
+
+```{code-cell}
+n = 300
+tau = 5
+a = 0.7
+noise_sd = 0.5
+max_lag = 12
+
+ts1 = rng.normal(size=n)
+ts2 = np.empty(n)
+ts2[:tau] = rng.normal(scale=noise_sd, size=tau)
+ts2[tau:] = a * ts1[:-tau] + rng.normal(scale=noise_sd, size=n - tau)
+
+print(f"Length: {n}, true delay: {tau}, coupling strength: {a}, noise sd: {noise_sd}")
+```
+
+## 2. Recover the delay with each connectivity measure
+
+We call {py:func}`~delaynet.connectivity.connectivity` for all six measures.
+MI uses the metric (KSG) estimator, TE uses the metric estimator, and COP uses
+the default linear pattern plus random patterns.
+
+```{code-cell}
+np.random.seed(SEED)
+results = {
+    "LC": dn.connectivity(ts1, ts2, "lc", lag_steps=max_lag),
+    "RC": dn.connectivity(ts1, ts2, "rc", lag_steps=max_lag),
+    "GC": dn.connectivity(ts1, ts2, "gc", lag_steps=max_lag),
+    "MI": dn.connectivity(
+        ts1, ts2, "mi", lag_steps=max_lag, approach="metric", seed=SEED
+    ),
+    "TE": dn.connectivity(
+        ts1, ts2, "te", lag_steps=max_lag, approach="metric", seed=SEED
+    ),
+    "COP": dn.connectivity(
+        ts1, ts2, "cop", lag_steps=max_lag, p_size=5, num_rnd_patterns=10
+    ),
+}
+
+for name, (p_value, lag) in results.items():
+    print(f"{name:>3}: best lag = {lag:>2}, p-value = {p_value:.3g}")
+```
+
+LC, RC, GC, MI, and COP recover the injected delay $\tau = 5$.
+TE reports lag 4 because its propagation time aligns the source with the
+destination before predicting the next destination value, so a delay of
+$\tau$ appears as $\tau - 1$ under this one-step-ahead convention.
+The $p$-values are permutation-based and therefore discrete, while GC, LC, and RC
+provide analytic $p$-values.
+
+## 3. Compare $p$-value landscapes across lags
+
+We next evaluate each measure at every lag to visualise how the minimum is
+selected. For MI and TE we use the same `infomeasure` estimators and fixed
+seeds. For COP we use the same linear and random pattern settings, resetting the
+NumPy global seed before each lag because the random patterns are drawn from it.
+
+```{code-cell}
+def lc_p_value(x, y, lag):
+    return pearsonr(x[: -lag or None], y[lag:])[1]
+
+
+def rc_p_value(x, y, lag):
+    return spearmanr(x[: -lag or None], y[lag:])[1]
+
+
+def mi_p_value(x, y, lag, n_tests=20):
+    est = estimator(
+        x,
+        y,
+        measure="mutual_information",
+        approach="metric",
+        offset=lag,
+        seed=SEED,
+    )
+    return est.statistical_test(method="permutation_test", n_tests=n_tests).p_value
+
+
+def te_p_value(x, y, lag, n_tests=20):
+    est = estimator(
+        x,
+        y,
+        measure="transfer_entropy",
+        approach="metric",
+        prop_time=lag,
+        seed=SEED,
+    )
+    return est.statistical_test(method="permutation_test", n_tests=n_tests).p_value
+
+
+def cop_p_value(x, y, lag):
+    np.random.seed(SEED)
+    p_value, _ = random_patterns(
+        x, y, p_size=5, num_rnd_patterns=10, linear=True, lag_steps=[lag]
+    )
+    return p_value
+```
+
+```{code-cell}
+lags = list(range(1, max_lag + 1))
+p_value_landscapes = {
+    "LC": [lc_p_value(ts1, ts2, lag) for lag in lags],
+    "RC": [rc_p_value(ts1, ts2, lag) for lag in lags],
+    "GC": [gt_single_lag(ts1, ts2, lag) for lag in lags],
+    "MI": [mi_p_value(ts1, ts2, lag) for lag in lags],
+    "TE": [te_p_value(ts1, ts2, lag) for lag in lags],
+    "COP": [cop_p_value(ts1, ts2, lag) for lag in lags],
+}
+```
+
+```{code-cell}
+:tags: [hide-input]
+fig, ax = plt.subplots(figsize=(10, 4.5), dpi=300)
+p_floor = 1e-100
+
+for name, p_values in p_value_landscapes.items():
+    scores = -np.log10(np.maximum(p_values, p_floor))
+    ax.plot(lags, scores, marker="o", markersize=4, label=name)
+
+ax.axvline(
+    tau,
+    color="black",
+    linestyle="--",
+    linewidth=1,
+    label=rf"true delay $\tau={tau}$",
+)
+ax.set_xlabel("Lag")
+ax.set_ylabel(r"$-\log_{10}$ $p$-value (clipped at $10^{-100}$)")
+ax.set_title("Recovered lag landscapes for LC/RC/GC/MI/TE/COP")
+ax.set_xticks(lags)
+ax.grid(True, alpha=0.3)
+ax.legend(ncol=4, fontsize=8)
+plt.tight_layout()
+plt.show()
+```
+
+All measures show a sharp peak at their best lag. LC, RC, GC, MI, and COP peak at
+$\tau = 5$, while TE peaks at $\tau - 1 = 4$ for the reason described above.
+This controlled experiment illustrates how the measures agree on a strong
+linear delayed coupling, while their lag conventions and $p$-value scales can
+differ. See {ref}`connectivity_sec` and {ref}`network_reconstruction` for more
+details on the measures and best-lag selection.
+
+## References
+
+Granger causality {cite:p}`grangerInvestigatingCausalRelations1969`, transfer
+entropy {cite:p}`schreiberMeasuringInformationTransfer2000`, continuous ordinal
+patterns {cite:p}`zaninContinuousOrdinalPatterns2023`, and the `infomeasure`
+estimators {cite:p}`buthInfomeasureComprehensivePython2025` provide the
+background for the measures compared here.

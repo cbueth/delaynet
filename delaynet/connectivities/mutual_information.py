@@ -61,7 +61,7 @@ def mutual_information(
             y,
             measure="mutual_information",
             approach=approach,
-            prop_time=lag,
+            offset=lag,
             **kwargs,
         )
         test = est.statistical_test(method=hypothesis_type, n_tests=n_tests)
